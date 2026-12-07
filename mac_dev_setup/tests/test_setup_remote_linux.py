@@ -161,6 +161,58 @@ main
     def test_eof_declines_instead_of_looping(self):
         self.run_setup('if ask_yes_no "Proceed?" </dev/null; then exit 1; fi')
 
+    def treesitter_startup_fixture(self, expect_parsers):
+        config = SCRIPT.parents[1] / "lua/insis/plugins/treesitter.lua"
+        fixture = r'''
+function pRequire(name) return require(name) end
+package.preload["insis"] = function() return { config = {} } end
+package.preload["insis.env"] = function()
+    return { getTSEnsureList = function() return { "lua", "python" } end }
+end
+package.preload["nvim-treesitter.query"] = function() return {} end
+package.preload["nvim-treesitter.install"] = function() return {} end
+package.preload["nvim-treesitter.configs"] = function()
+    return { setup = function(options)
+        local expected = EXPECTED
+        if not vim.deep_equal(options.ensure_installed, expected) then
+            vim.api.nvim_err_writeln("Unexpected parser jobs during plugin bootstrap")
+            vim.cmd("cquit 1")
+        end
+        print("parser requests: " .. #options.ensure_installed)
+    end }
+end
+package.preload["lazy.core.config"] = function() return { plugins = {} } end
+vim.api.nvim_create_user_command("Lazy", function() end, { nargs = "*", bang = true })
+dofile(CONFIG_PATH)
+'''.replace("EXPECTED", '{ "lua", "python" }' if expect_parsers else '{}').replace(
+            "CONFIG_PATH", json.dumps(str(config)))
+        return self.write("treesitter-fixture.lua", fixture)
+
+    @unittest.skipUnless(shutil.which("nvim"), "requires Neovim")
+    def test_plugin_bootstrap_does_not_start_parser_jobs(self):
+        # Run the actual shell entry point with the actual startup config.
+        # A parser job here outlives +qa and can collide with Step 8c.
+        self.write(".config/nvim/lua/insis/lazy.lua", "-- fixture\n")
+        self.write(".config/nvim/lazy-lock.json", '{"nvim-treesitter": {}}')
+        (self.home / ".local/share/nvim/lazy/lazy.nvim").mkdir(parents=True)
+        self.treesitter_startup_fixture(expect_parsers=False)
+        result = self.run_setup(r'''
+nvim() { command nvim --noplugin -i NONE -u "$HOME/treesitter-fixture.lua" "$@"; }
+install_neovim_plugins
+''')
+        self.assertIn("parser requests: 0", result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("nvim"), "requires Neovim")
+    def test_normal_treesitter_startup_keeps_configured_parsers(self):
+        fixture = self.treesitter_startup_fixture(expect_parsers=True)
+        result = subprocess.run(
+            ["nvim", "--headless", "--noplugin", "-i", "NONE", "-u", str(fixture), "+qa"],
+            env=self.env, text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("parser requests: 2", result.stdout + result.stderr)
+
+
     def run_language_bootstrap(self, complete_python=True, complete_lua=True):
         # Neovim processes init.lua before the setup script's +luafile command.
         # Model an in-flight startup install: a second request for the same

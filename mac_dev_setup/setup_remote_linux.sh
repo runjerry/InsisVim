@@ -812,12 +812,15 @@ install_neovim_plugins() {
     print_info "First-run bootstrap: installing missing plugins (this can take several minutes)..."
     verify_command='lua local missing = {}; for name, plugin_spec in pairs(require("lazy.core.config").plugins) do if plugin_spec.url and not plugin_spec._.installed then missing[#missing + 1] = name end end; if #missing > 0 then vim.api.nvim_err_writeln("Missing Lazy plugins: " .. table.concat(missing, ", ")); vim.cmd("cquit 1") end'
 
+    # This short-lived process must not leave asynchronous parser jobs behind.
+    # Step 8c starts and awaits them in its own Neovim process.
     if ! GIT_TERMINAL_PROMPT=0 nvim --headless \
+        --cmd "lua vim.g.insis_bootstrap_plugins_only = true" \
         "+Lazy! install" \
         "+$verify_command" \
         +qa; then
         print_error "Neovim plugin bootstrap failed"
-        print_info "Retry with: nvim --headless '+Lazy! install' +qa"
+        print_info "Retry with: nvim --headless --cmd 'lua vim.g.insis_bootstrap_plugins_only = true' '+Lazy! install' +qa"
         return 1
     fi
 

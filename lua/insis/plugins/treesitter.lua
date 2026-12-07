@@ -12,7 +12,9 @@ if treesitter then
     sync_install = false,
     -- :TSInstallInfo
     -- ensure_installed = "maintained",
-    ensure_installed = require("insis.env").getTSEnsureList(),
+    -- The plugin-only bootstrap exits before asynchronous installs finish.
+    -- Defer parser requests to Step 8c; ordinary editor startup is unchanged.
+    ensure_installed = vim.g.insis_bootstrap_plugins_only and {} or require("insis.env").getTSEnsureList(),
 
     highlight = {
       enable = true,
